@@ -1,35 +1,28 @@
-"""Create derived, non-leaky features from raw telemetry."""
-from typing import List
 import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
+from sklearn.pipeline import Pipeline
 
+INPUTS = ['voltage','current','temperature','load_state','soc','capacity_mah']
+TARGETS = ['power','minutes_left']
+NUMERIC = ['voltage','current','temperature','soc','capacity_mah','power_inst','temp_current','current_squared','runtime_physics']
 
-def add_derived_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Add defensible derived features.
+def engineer(df):
+    x = df.loc[:, INPUTS].copy()
+    x['power_inst'] = x.voltage*x.current
+    x['temp_current'] = x.temperature*x.current
+    x['current_squared'] = x.current**2
+    x['runtime_physics'] = x.soc*x.capacity_mah/(1000*x.current.clip(lower=.03))*60
+    return x
 
-    Features added:
-    - `power_inst`: voltage * current (instantaneous power)
-    - `v_x_i`: voltage * current interaction (same as power_inst but kept as named feature)
-    - `temp_current`: temperature * current interaction
-    - `current_squared`: non-linear current term
+def feature_columns():
+    return INPUTS.copy()
 
-    This function avoids using future information and only derives from existing columns.
-    """
-    df = df.copy()
-    df["power_inst"] = df["voltage"] * df["current"]
-    df["v_x_i"] = df["voltage"] * df["current"]
-    df["temp_current"] = df["temperature"] * df["current"]
-    df["current_squared"] = df["current"] ** 2
-    return df
-
-
-def feature_columns() -> List[str]:
-    return [
-        "voltage",
-        "current",
-        "temperature",
-        "load_state",
-        "power_inst",
-        "v_x_i",
-        "temp_current",
-        "current_squared",
-    ]
+def build_preprocessor():
+    return Pipeline([
+        ('features', FunctionTransformer(engineer, validate=False)),
+        ('columns', ColumnTransformer([
+            ('numeric', StandardScaler(), NUMERIC),
+            ('categorical', OneHotEncoder(handle_unknown='ignore', sparse_output=False), ['load_state'])
+        ]))
+    ])

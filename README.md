@@ -1,172 +1,81 @@
- # Battery Telemetry ML
+# Battery Telemetry ML
 
- One-line: end-to-end demonstration of an ML pipeline that predicts instantaneous power and remaining battery runtime from device telemetry (synthetic data).
+An end-to-end machine learning system for estimating electrical power consumption and conditional remaining battery runtime from synthetic telemetry. Built with Python, scikit-learn, XGBoost, FastAPI, NumPy and Pandas.
 
- This repository contains a reproducible pipeline to:
- - generate synthetic telemetry data (voltage, current, temperature, load state),
- - create defensible derived features,
- - train and compare Linear Regression, Random Forest, and XGBoost models,
- - evaluate models with MAE / RMSE / R² on a held-out test set,
- - persist model artifacts and metadata,
- - serve predictions via a FastAPI inference service.
+## Features
 
- **Important:** the dataset is synthetic and intended for demonstration only. See "Synthetic data" below for how the data is generated and its limitations.
+- Reproducible physics-inspired single-cell discharge trajectories with progressive state-of-charge tracking, variable load, simplified thermal behavior and resistive voltage drop.
+- Six regression pipelines (Linear Regression, Random Forest and XGBoost for each of two targets).
+- Group-disjoint holdout evaluation, grouped three-fold cross-validation and automated hyperparameter optimization.
+- Preprocessing and physics-inspired feature engineering within each model pipeline.
+- Explicit model artifact manifest, dataset SHA-256 verification, and per-target model selection based on training-only CV RMSE.
+- FastAPI inference, validated telemetry, readiness endpoint, model metadata endpoint and interactive API documentation.
+- Physics baselines, reproducible evaluation, reporting scripts and automated tests.
 
- ## Quick start
+## Quick start
 
- 1. Create & activate a virtual environment (recommended):
+Python 3.10+ (CI uses 3.11). Run from the repository root.
 
- ```bash
- python -m venv .venv
- # Windows
- .venv\Scripts\activate
- # Unix / macOS
- source .venv/bin/activate
- ```
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m battery_prediction.cli generate --out data/telemetry.csv --n 3000 --seed 123
+python -m battery_prediction.cli train --data data/telemetry.csv --out models --seed 42
+python -m battery_prediction.cli evaluate --data data/telemetry.csv --models models
+python -m pytest -q
+python scripts/generate_reports.py
+python -m battery_prediction.cli serve --port 8000
+```
 
- 2. Install dependencies:
+On macOS/Linux activate with `source .venv/bin/activate`. Open http://127.0.0.1:8000/docs. Restart the server after retraining. Only load trusted local Joblib files, since deserialization can execute code.
 
- ```bash
- pip install -r requirements.txt
- ```
+Root script entry points (`generate_data.py`, `train_and_save.py`, `evaluate_results.py`, `main.py`, `uvicorn inference_app:app`) delegate to the new pipeline. Older direct function imports are not guaranteed compatible. Regenerate datasets and models before use: version 2 requires SoC and uses a new artifact format. Generated CSV telemetry and model binaries are ignored rather than committed.
 
- 3. Full reproducible demo (generate → train → evaluate):
+## REST API
 
- ```bash
- # generate deterministic synthetic dataset
- python -m battery_prediction.cli generate --out data/telemetry.csv --n 3000 --seed 123
+GET `/`, `/health`, `/model-info`; POST `/predict`.
 
- # train models (train/val split, CV) and save artifacts
- python -m battery_prediction.cli train --data data/telemetry.csv --out models --seed 42
+```json
+{
+  "voltage": 3.7,
+  "current": 0.9,
+  "temperature": 25.0,
+  "load_state": "medium",
+  "soc": 0.5,
+  "capacity_mah": 3000
+}
+```
 
- # evaluate saved models on an untouched test set
- python -m battery_prediction.cli evaluate --data data/telemetry.csv --models models
- ```
+Current is in amperes (0.03–3), voltage in volts (3–4.3), temperature in degrees Celsius (-10–80). SoC is required, as a fraction between 0 and 1. Capacity defaults to 3000 mAh; other capacities are rejected because the simulator and models are trained only for that capacity. Load state is idle, light, medium or heavy. The response contains predicted_power (watts), predicted_remaining_minutes, model and per-target models. Missing models return HTTP 503; invalid requests return HTTP 422. SoC must come from a measurement or estimator, not this API.
 
- 4. Run the inference API (serves models found in `models/`):
+## Simulation and methodology
 
- ```bash
- python -m battery_prediction.cli serve --port 8000
- ```
+Each trajectory begins at a random SoC between 25% and 100% and contains up to 60 one-minute samples. Remaining charge decreases by current in amperes × 1000 / 60 mAh per minute. A trajectory ends when depleted or at the observation-window boundary. Independent cycles represent different initial conditions, not a continuous battery history.
 
- Then POST JSON to `http://localhost:8000/predict` with fields `voltage`, `current`, `temperature`, `load_state`.
+Power is voltage times current plus simulated noise, clipped at zero. Runtime is remaining charge divided by present current, assuming constant load. The model does not forecast future load changes, battery aging, chemistry-specific discharge curves or temperature-dependent capacity.
 
- ## Project structure
+20% of cycle IDs are reserved as a holdout (the row percentage can differ). Training alone is used for grouped three-fold CV, hyperparameter tuning and fitting. The manifest records groups and the SHA-256 of the training CSV. Evaluation refuses a different dataset and never refits models. Features are derived from inputs only; transforms are fitted within CV. Minimum group-CV RMSE selects the deployed ML estimator independently for each target. Evaluation reports MAE, RMSE and R² for all candidates and the physics baseline on the same holdout.
 
- - `battery_prediction/` — main package containing data, features, models, API, and visualization modules.
- - `data/` — (ignored by default) generated telemetry CSVs.
- - `models/` — (ignored by default) saved model artifacts and metadata JSON files.
- - `results/` — evaluation metrics CSV and plots produced by the pipeline.
- - `scripts/` — convenience scripts: `demo.py`, `generate_reports.py`.
- - `tests/` — pytest unit tests for generator and API.
+## Sample results
 
- ## Synthetic data (important)
+The included metrics were produced locally using 3,000 observations (generator seed 123, split seed 42). There were 660 holdout rows. Linear Regression was selected for both targets.
 
- All experiments use synthetic telemetry generated by `battery_prediction.data.generator.generate`.
+| Model | Power RMSE (W) | Runtime RMSE (min) |
+|---|---:|---:|
+| Physics baseline | 0.02526 | approximately 0 |
+| Linear Regression | 0.02532 | approximately 0 |
+| Random Forest | 0.02961 | 5.47 |
+| XGBoost | 0.04155 | 9.21 |
 
- Generation notes and assumptions:
- - Variables produced: `voltage`, `current`, `temperature`, `load_state`, `power`, `minutes_left`, `timestamp`.
- - Voltage and current are stochastically simulated with realistic ranges (voltage ≈ 3.0–4.3 V; current ≈ 0–3 A). Temperature is simulated with modest noise and bounded to plausible device ranges.
- - Load state is sampled from `['idle','light','medium','heavy']` and affects the remaining runtime calculation.
- - Instantaneous power is computed as approximately `voltage * current` plus small noise; negative power values are prevented.
- - Remaining runtime (`minutes_left`) is derived using a simple battery-capacity model: runtime inversely proportional to current (capacity ≈ 3000 mAh) with adjustments for load state and additive noise.
+See [metrics CSV](results/metrics/metrics.csv). Because the runtime label is generated by a known equation, the baseline is mathematically exact. Near-perfect synthetic metrics are not evidence that ML outperforms traditional physics or predicts real-world runtime.
 
- Reproducibility:
- - The generator supports a `--seed` argument to produce deterministic datasets. When a seed is provided, timestamps are also produced deterministically to ensure byte-for-byte reproducibility when needed.
+## Tests and demonstrations
 
- Limitations:
- - The dataset is synthetic and uses simplified physical relationships — it is suitable for demonstrating a pipeline but not for production battery management or safety-critical decisions.
- - Performance numbers reported in `results/project_summary.md` reflect this synthetic setup and should not be interpreted as real-world benchmarks.
+Run `python -m pytest -q` to check deterministic generation, coulomb-counting consistency, disjoint holdout groups, all six artifacts, CV selection, holdout metrics, fingerprint rejection and API validation. Run `python scripts/demo.py` for an isolated end-to-end demonstration. Run `python scripts/generate_reports.py` after evaluation to generate separate power and runtime plots.
 
- ## Feature engineering
+## Future work
 
- Derived, defensible features are created in `battery_prediction.features.engineering` and include:
- - `power_inst` (voltage × current),
- - `temp_current` (temperature × current),
- - `current_squared` (non-linear current term),
+Collect independent real battery telemetry, integrate hardware state-of-charge measurements, incorporate battery chemistry and degradation, and compare future-load forecasts against physics-based baselines. This project is a synthetic proof of concept, not a production battery management system.
 
- These features are intentionally non-leaky (derived only from inputs available at prediction time).
-
- ## Models & evaluation
-
- We compare Linear Regression, Random Forest, and XGBoost for two targets:
- - `power` (instantaneous power in watts),
- - `minutes_left` (remaining runtime in minutes).
-
- Evaluation protocol:
- - Train/validation split and cross-validation (CV) are used for hyperparameter selection on the training data only.
- - Final evaluation metrics (MAE, RMSE, R²) are reported on a held-out test set and saved to `results/metrics/` as CSV files. A concise summary is generated in `results/project_summary.md`.
-
- ## Results (example)
-
- See `results/project_summary.md` for the latest auto-generated summary (metrics produced by the pipeline). Example entry from the generated summary:
-
- - Power (Random Forest): MAE = 0.0477, RMSE = 0.0629, R² = 0.9974
- - Minutes (Random Forest/XGBoost): MAE ≈ 36–43 min, RMSE ≈ 186–223 min, R² ≈ 0.99
-
- ## API
-
- The FastAPI service (`battery_prediction.api.app`) exposes:
- - `GET /` — basic service info
- - `GET /health` — health check
- - `GET /model-info` — loaded model name and targets
- - `POST /predict` — predict with input schema (validated by Pydantic)
-
- ### Example request
-
- POST `http://localhost:8000/predict`
-
- Body:
-
- ```json
- {
-	 "voltage": 3.7,
-	 "current": 0.9,
-	 "temperature": 25.0,
-	 "load_state": "medium"
- }
- ```
-
- Response:
-
- ```json
- {
-	 "predicted_power": 0.0,
-	 "predicted_remaining_minutes": 0.0,
-	 "model": "rf"
- }
- ```
-
- ## Testing & CI
-
- - Run tests locally: `python -m pytest -q` (tests included for generator reproducibility and basic API endpoints).
- - A GitHub Actions workflow (`.github/workflows/ci.yml`) runs the test suite on push / PR.
-
- ## Reproducible demo
-
- To reproduce the entire workflow from a fresh clone:
-
- ```bash
- python -m venv .venv
- source .venv/bin/activate  # or .venv\Scripts\activate on Windows
- pip install -r requirements.txt
- python -m battery_prediction.cli generate --out data/telemetry.csv --n 3000 --seed 123
- python -m battery_prediction.cli train --data data/telemetry.csv --out models --seed 42
- python -m battery_prediction.cli evaluate --data data/telemetry.csv --models models
- python -m battery_prediction.cli serve --port 8000
- ```
-
- ## Developer notes
-
- - The code is organized under `battery_prediction/` to separate concerns (data / features / models / api / visualization).
- - `scripts/demo.py` runs a short end-to-end demo and prints a sample prediction.
- - `scripts/generate_reports.py` regenerates plots and `results/project_summary.md` from the latest metrics CSV.
-
- ## Contributing & license
-
- Contributions welcome. This project is MIT licensed — see `LICENSE`.
-
- ## Contact
-
- Open an issue or pull request on the repository for questions, or reach out to the repo owner.
-
+See LICENSE for licensing terms.

@@ -1,8 +1,7 @@
-__pycache__/
-*.py[cod]
 .venv/
-.env
-data/
-models/
-.DS_Store
-.vscode/
+__pycache__/
+.pytest_cache/
+*.pyc
+data/*.csv
+models/*.joblib
+models/metadata.json

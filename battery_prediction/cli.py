@@ -1,66 +1,25 @@
-"""Command-line interface for the battery_prediction package."""
 import argparse
-import sys
-
-
-def run_generate(args):
-    from battery_prediction.data import generator
-
-    generator.cli_main(args)
-
-
-def run_train(args):
-    from battery_prediction.models import train
-
-    train.cli_main(args)
-
-
-def run_evaluate(args):
-    from battery_prediction.evaluate import evaluate
-
-    evaluate.cli_main(args)
-
-
-def run_serve(args):
-    from battery_prediction.api import app as api_app
-    import uvicorn
-
-    uvicorn.run("battery_prediction.api.app:app", host="0.0.0.0", port=args.port, reload=False)
-
+from battery_prediction.data.generator import generate
+from battery_prediction.models.training import train,evaluate
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="battery_prediction", description="Battery telemetry ML toolkit")
-    sub = p.add_subparsers(dest="cmd")
-
-    g = sub.add_parser("generate")
-    g.add_argument("--out", default="data/telemetry.csv")
-    g.add_argument("--n", type=int, default=2000)
-    g.add_argument("--seed", type=int, default=None)
-
-    t = sub.add_parser("train")
-    t.add_argument("--data", default="data/telemetry.csv")
-    t.add_argument("--out", default="models")
-    t.add_argument("--seed", type=int, default=42)
-
-    e = sub.add_parser("evaluate")
-    e.add_argument("--data", default="data/telemetry.csv")
-    e.add_argument("--models", default="models")
-
-    s = sub.add_parser("serve")
-    s.add_argument("--port", type=int, default=8000)
-
-    args = p.parse_args(argv)
-    if args.cmd == "generate":
-        run_generate(args)
-    elif args.cmd == "train":
-        run_train(args)
-    elif args.cmd == "evaluate":
-        run_evaluate(args)
-    elif args.cmd == "serve":
-        run_serve(args)
+    parser=argparse.ArgumentParser(description='Battery telemetry prediction')
+    sub=parser.add_subparsers(dest='command',required=True)
+    p=sub.add_parser('generate'); p.add_argument('--out',default='data/telemetry.csv'); p.add_argument('--n',type=int,default=2000); p.add_argument('--seed',type=int,default=42)
+    p=sub.add_parser('train'); p.add_argument('--data',default='data/telemetry.csv'); p.add_argument('--out',default='models'); p.add_argument('--seed',type=int,default=42)
+    p=sub.add_parser('evaluate'); p.add_argument('--data',default='data/telemetry.csv'); p.add_argument('--models',default='models'); p.add_argument('--out',default='results/metrics/metrics.csv')
+    p=sub.add_parser('serve'); p.add_argument('--models',default='models'); p.add_argument('--host',default='127.0.0.1'); p.add_argument('--port',type=int,default=8000)
+    args=parser.parse_args(argv)
+    if args.command=='generate':
+        df=generate(args.n,args.out,args.seed); print(f'Generated {len(df)} rows: {args.out}')
+    elif args.command=='train':
+        meta=train(args.data,args.out,args.seed); print({k:v['best'] for k,v in meta['targets'].items()})
+    elif args.command=='evaluate':
+        print(evaluate(args.data,args.models,args.out).to_string(index=False))
     else:
-        p.print_help()
+        import uvicorn
+        from battery_prediction.api.app import create_app
+        uvicorn.run(create_app(args.models),host=args.host,port=args.port)
 
-
-if __name__ == "__main__":
+if __name__=='__main__':
     main()

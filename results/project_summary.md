@@ -1,14 +1,10 @@
 # Project Summary
 
-**Dataset size:** 3000 rows
+Synthetic dataset: 3,000 observations; 2,340 training, 660 holdout. Generator seed 123, split seed 42.
 
-**Number of features:** 8
+Models selected by training-only group cross-validation: Linear Regression for both targets.
 
-**Targets:** power, minutes_left
+- Power holdout RMSE: 0.02532 W; RÂ²: 0.999878.
+- Conditional runtime holdout RMSE: approximately zero minutes.
 
-## Best models by target
-
-- **power**: rf (MAE=0.048, RMSE=0.063, R²=0.997)
-- **minutes**: xgb (MAE=43.193, RMSE=185.757, R²=0.992)
-
-Plots saved in `results/plots/` and metrics in `results/metrics/`.
+These results reflect synthetic equations, not validated physical battery performance. The physics baseline matches or outperforms the learned models. See metrics/metrics.csv.

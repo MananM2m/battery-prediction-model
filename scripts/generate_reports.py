@@ -1,44 +1,30 @@
-"""Generate plots and a project summary from evaluation metrics."""
-import os
-import glob
+"""Generate plots and a summary of the manifest-based holdout metrics."""
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import pandas as pd
-from battery_prediction.visualization.plots import plot_model_comparison
-from battery_prediction.features.engineering import feature_columns
-
-
-def latest_metrics_csv():
-    files = glob.glob(os.path.join("results", "metrics", "*.csv"))
-    if not files:
-        raise FileNotFoundError("No metrics CSV found in results/metrics")
-    return sorted(files)[-1]
-
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 def generate_summary():
-    metrics_path = latest_metrics_csv()
-    df = pd.read_csv(metrics_path)
-    os.makedirs("results/plots", exist_ok=True)
-    plot_model_comparison(df.to_dict(orient="records"), os.path.join("results", "plots", "rmse_comparison.png"))
-
-    summary_path = os.path.join("results", "project_summary.md")
-    ds_size = 0
-    if os.path.exists("data/telemetry.csv"):
-        ds_size = sum(1 for _ in open("data/telemetry.csv")) - 1
-
-    with open(summary_path, "w") as fh:
-        fh.write("# Project Summary\n\n")
-        fh.write(f"**Dataset size:** {ds_size} rows\n\n")
-        fh.write(f"**Number of features:** {len(feature_columns())}\n\n")
-        fh.write("**Targets:** power, minutes_left\n\n")
-        fh.write("## Best models by target\n\n")
-        for target in ["power", "minutes"]:
-            sub = df[df.target == target]
-            if sub.empty:
-                continue
-            best = sub.loc[sub.rmse.idxmin()]
-            fh.write(f"- **{target}**: {best['model']} (MAE={best['mae']:.3f}, RMSE={best['rmse']:.3f}, R²={best['r2']:.3f})\n")
-        fh.write("\nPlots saved in `results/plots/` and metrics in `results/metrics/`.\n")
-    print(f"Wrote summary to {summary_path}")
-
+    df = pd.read_csv("results/metrics/metrics.csv")
+    folder = Path("results/plots")
+    folder.mkdir(parents=True, exist_ok=True)
+    for target, unit in [("power", "W"), ("minutes_left", "min")]:
+        sub = df[df.target == target]
+        ax = sub.set_index("model").rmse.plot.bar()
+        ax.set_ylabel(f"Holdout RMSE ({unit})")
+        ax.set_title(target)
+        plt.tight_layout()
+        plt.savefig(folder / f"rmse_{target}.png")
+        plt.close()
+    lines = ["# Project Summary", "", "Synthetic telemetry only; not real-world validation.", "",
+             f"Holdout rows: {int(df.n.iloc[0])}", "", "## Models selected by training-only group CV", ""]
+    for row in df[df.selected].itertuples():
+        lines.append(f"- {row.target}: {row.model}; holdout RMSE {row.rmse:.6g}; R² {row.r2:.6g}")
+    lines += ["", "Physics baselines are included in metrics.csv; runtime uses a known equation."]
+    Path("results/project_summary.md").write_text("\n".join(lines)+"\n", encoding="utf-8")
 
 if __name__ == "__main__":
     generate_summary()

@@ -1,34 +1,17 @@
-"""End-to-end demo: generate -> train -> evaluate -> sample prediction."""
-import os
-import pandas as pd
+"""Run the pipeline and a local API request from the repository root."""
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from tempfile import TemporaryDirectory
+from fastapi.testclient import TestClient
 from battery_prediction.data.generator import generate
-from battery_prediction.models.train import train_and_save
-from battery_prediction.evaluate.evaluate import evaluate
-import joblib
+from battery_prediction.models.training import train,evaluate
+from battery_prediction.api.app import create_app
 
-
-def run_demo():
-    print("Generating data...")
-    generate(n=1000, out="data/telemetry_demo.csv", seed=123)
-    print("Training models...")
-    train_and_save("data/telemetry_demo.csv", out_dir="models_demo", seed=42)
-    print("Evaluating...")
-    res = evaluate(data_path="data/telemetry_demo.csv", models_dir="models_demo", seed=42)
-    print(res)
-    # sample prediction
-    df = pd.read_csv("data/telemetry_demo.csv")
-    sample = df.iloc[0]
-    # load rf models if present
-    ppath = os.path.join("models_demo", "rf_power.joblib")
-    mpath = os.path.join("models_demo", "rf_minutes.joblib")
-    if os.path.exists(ppath) and os.path.exists(mpath):
-        pmodel = joblib.load(ppath)
-        mmodel = joblib.load(mpath)
-        X = sample[["voltage", "current", "temperature", "load_state"]].to_frame().T
-        print("Sample telemetry:\n", X.to_dict(orient="records")[0])
-        print("Predicted power:", pmodel.predict(X)[0])
-        print("Predicted minutes:", mmodel.predict(X)[0])
-
-
-if __name__ == "__main__":
-    run_demo()
+if __name__=='__main__':
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp); data=root/'telemetry.csv'; models=root/'models'
+        generate(3000,data,123); train(data,models,42)
+        print(evaluate(data,models,root/'metrics.csv').to_string(index=False))
+        response=TestClient(create_app(models)).post('/predict',json={'voltage':3.7,'current':.9,'temperature':25,'load_state':'medium','soc':.5})
+        response.raise_for_status(); print(response.json())

@@ -1,10 +1,3 @@
-import battery_prediction.cli as cli
-
-
-def main():
-	cli.main()
-
-
-if __name__ == "__main__":
-	main()
-
+from battery_prediction.cli import main
+if __name__ == '__main__':
+    main()
